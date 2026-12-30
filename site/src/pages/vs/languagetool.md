@@ -63,6 +63,8 @@ faq:
 
 ## How to try it
 
+Fix mistakes is part of version 1.9. It is live on Firefox. On Chrome it is waiting for store review and will arrive as an automatic update.
+
 1. Install Reply Better AI from the Chrome Web Store or Firefox Add-ons.
 2. On Chrome desktop it uses the free on-device engine when available. Elsewhere, paste a free Groq key or connect a local model in settings.
 3. Click into any message box, type, and pick **Fix mistakes**.
