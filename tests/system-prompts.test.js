@@ -37,8 +37,8 @@ describe("resolveSystemPrompt", () => {
 });
 
 describe("STYLES", () => {
-  it("lists the five built-in styles with Improve first", () => {
-    expect(STYLES.map(s => s.id)).toEqual(["improve", "professional", "friendly", "concise", "persuasive"]);
+  it("lists the built-in styles with Improve first", () => {
+    expect(STYLES.map(s => s.id)).toEqual(["improve", "fix", "professional", "friendly", "concise", "persuasive"]);
   });
 });
 

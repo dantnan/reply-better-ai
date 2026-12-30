@@ -4,12 +4,13 @@ import { validateApiKey, getKeyInfo } from "../lib/openrouter.js";
 import { resolveSystemPrompt } from "../lib/system-prompts.js";
 import { DEFAULT_MODEL, DEFAULT_STYLE, MAX_INPUT_LENGTH, AUTO_FREE_MODEL } from "../lib/constants.js";
 import { getModels } from "../lib/models-cache.js";
-import { resolveActiveEngine, isOnDeviceUsable, describeActiveEngine, engineKeyVisibility, engineUsesModelPicker, engineModelSummary } from "../engines/index.js";
+import { resolveActiveEngine, hasUsableEngine, describeActiveEngine, engineKeyVisibility, engineUsesModelPicker, engineModelSummary } from "../engines/index.js";
 import { diffWords } from "../lib/diff.js";
 import { ModelPicker } from "./components/ModelPicker.js";
 import { fillStyleSelect, renderModelChip, managerItem } from "./components/settings-ui.js";
 import { shouldShowReviewPrompt, reviewUrl } from "../lib/review-prompt.js";
 import { effectivePhrases, enforceAvoided } from "../lib/avoid-phrases.js";
+import { FIX_STYLE } from "../lib/fixes.js";
 
 const $ = id => document.getElementById(id);
 
@@ -172,7 +173,8 @@ async function runImprove(isRegen) {
   state.busy = true;
   hideError();
   const styleId = els.styleSelect.value || DEFAULT_STYLE;
-  const avoid = effectivePhrases({ avoidAiPhrases: !!data.avoidAiPhrases, avoidPhrases: data.avoidPhrases });
+  const isFix = styleId === FIX_STYLE;
+  const avoid = isFix ? [] : effectivePhrases({ avoidAiPhrases: !!data.avoidAiPhrases, avoidPhrases: data.avoidPhrases });
   const systemPrompt = resolveSystemPrompt(styleId, data.savedPrompts || [], { avoid });
 
   if (!isRegen) {
@@ -216,6 +218,8 @@ async function runImprove(isRegen) {
     els.outputSeg.hidden = false;
     els.outputActions.hidden = false;
     els.variationLabel.textContent = `Version ${state.variations.length} of ${state.variations.length}`;
+    if (isFix && final === text) showStatus("No mistakes found.");
+    else if (isFix) setOutputMode("diff");
     if (isAuto && usedModelId) {
       const m = state.modelsCache.find(x => x.id === usedModelId);
       showStatus(`Answered by ${m?.name || usedModelId.split("/").pop()}`);
@@ -298,12 +302,11 @@ function openPicker() {
 
 /* ── First-run / fallback ────────────────────────────────────────────── */
 async function reflectKeyState() {
-  const { apiKey, groqApiKey } = await storage.get(["apiKey", "groqApiKey"]);
-  // Show the setup card only when there's no way to run: no key of any kind AND
-  // no usable on-device engine. A free Groq key (or on-device) is enough; don't
-  // demand an OpenRouter key from a user who set up a free engine.
-  const onDeviceOk = await isOnDeviceUsable();
-  popup.classList.toggle("no-key", !apiKey && !groqApiKey && !onDeviceOk);
+  const { apiKey } = await storage.get(["apiKey"]);
+  // Show the setup card only when there's no way to run. A free Groq key, a
+  // local server or on-device is enough; don't demand an OpenRouter key from a
+  // user who set up a free engine.
+  popup.classList.toggle("no-key", !(await hasUsableEngine()));
   if (apiKey) els.apiKey.value = apiKey;
 }
 

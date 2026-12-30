@@ -29,7 +29,7 @@ faq:
 | Write a reply to a selected message | **Yes, with tone presets** | Not a listed feature | Not a listed feature |
 | Runs fully on your device | **Yes** (on-device or Ollama / LM Studio) | No | No |
 | Choose your AI model | **Yes** (Gemini Nano, Llama, Claude, GPT and more) | No | No |
-| Spelling & grammar checks | No | **Yes** | **Yes** |
+| Spelling & grammar checks | **Yes**, when you click | **Yes** | **Yes** |
 | Browsers | Chrome, **Firefox** | Chrome, Edge | Chrome, Edge |
 | Mobile app | No | **iOS** | **iOS** |
 
@@ -47,7 +47,7 @@ faq:
 
 ## Where Wordtune is the better fit
 
-**Spelling and grammar.** Wordtune flags mistakes and suggests fixes as part of every plan. Reply Better AI works on demand: you click when you want a rewrite.
+**Spelling and grammar.** Wordtune flags mistakes and suggests fixes as part of every plan. Reply Better AI fixes mistakes on demand, when you click.
 
 **Mobile.** Wordtune has an iOS app. Reply Better AI is desktop-browser only.
 

@@ -82,6 +82,15 @@ export async function isOnDeviceUsable() {
   return ENGINES.ondevice ? (await ENGINES.ondevice.availability()) !== "unsupported" : false;
 }
 
+// Whether the user has any engine set up, for the popup's first-run card. A
+// local server counts only when it is the chosen engine: "auto" never uses it.
+export async function hasUsableEngine() {
+  const { engine, apiKey, groqApiKey, localBaseUrl } = await storage.get(["engine", "apiKey", "groqApiKey", "localBaseUrl"]);
+  if (apiKey || groqApiKey) return true;
+  if (engine === "local" && localBaseUrl) return true;
+  return isOnDeviceUsable();
+}
+
 // Active engine first, then fallbacks — but only when the user left the setting
 // on "auto". Picking On-device or Local is a statement about where the text may
 // go, and docs/privacy.md promises it stays there; silently retrying on Groq or

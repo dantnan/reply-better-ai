@@ -9,7 +9,7 @@ vi.mock("../src/lib/browser.js", () => ({
   },
 }));
 
-const { resolveEngineId, engineKeyVisibility, engineUsesModelPicker, engineModelSummary, ENGINES, orderedEngines, resolveActiveEngine } = await import("../src/engines/index.js");
+const { resolveEngineId, engineKeyVisibility, engineUsesModelPicker, engineModelSummary, ENGINES, orderedEngines, resolveActiveEngine, hasUsableEngine } = await import("../src/engines/index.js");
 const mockBrowser = (await import("../src/lib/browser.js")).default;
 const { onDeviceEngine, resetOnDeviceAvailabilityCache, AVAILABILITY_TIMEOUT_MS } = await import("../src/engines/ondevice.js");
 
@@ -199,5 +199,24 @@ describe("orderedEngines respects an explicit choice", () => {
     expect(ids[0]).toBe("ondevice");
     expect(ids).toContain("groq");
     expect(ids).toContain("openrouter");
+  });
+});
+
+describe("hasUsableEngine", () => {
+  const withStorage = async data => {
+    mockBrowser.storage.local.get.mockResolvedValueOnce(data);
+    return hasUsableEngine();
+  };
+  it("accepts a chosen local server without any key", async () => {
+    expect(await withStorage({ engine: "local", localBaseUrl: "http://localhost:11434/v1" })).toBe(true);
+  });
+  it("accepts either cloud key", async () => {
+    expect(await withStorage({ groqApiKey: "k" })).toBe(true);
+    expect(await withStorage({ apiKey: "k" })).toBe(true);
+  });
+  it("still asks for setup when nothing can run", async () => {
+    expect(await withStorage({})).toBe(false);
+    expect(await withStorage({ engine: "local" })).toBe(false);
+    expect(await withStorage({ engine: "auto", localBaseUrl: "http://localhost:11434/v1" })).toBe(false);
   });
 });

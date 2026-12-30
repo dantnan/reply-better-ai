@@ -1,5 +1,6 @@
 import browser from "../lib/browser.js";
 import { diffWords } from "../lib/diff.js";
+import { FIX_STYLE, groupFixes, applyFixes, fixesToExplain, MAX_EXPLAINED_FIXES } from "../lib/fixes.js";
 import { REPLY_TONES } from "../lib/system-prompts.js";
 import {
   isFree, formatContextLength, getProviderMonogram, getProviderColor,
@@ -34,6 +35,7 @@ const REPLY_CHIPS = [
 // Improve-mode chips: tones only (no context, no instruction). "Polish" == improve.
 const IMPROVE_CHIPS = [
   { label: "Polish", style: "improve" },
+  { label: "Fix mistakes", style: FIX_STYLE },
   { label: "Professional", style: "professional" },
   { label: "Friendly", style: "friendly" },
   { label: "Concise", style: "concise" },
@@ -163,16 +165,12 @@ export function openPanel({ anchorButton, field, mode, draft, settings, language
   privTxt.innerHTML = "Heads up: <b>Reply Better</b> sends the text you select to your chosen AI engine to draft a reply. With the on-device engine it stays on your device. Nothing is stored.";
   privacyEl.appendChild(privTxt);
 
-  // One-time "New in 1.8" line (see lib/whats-new.js). Static markup only.
+  // One-time "New" line (see lib/whats-new.js). Static markup only.
   const newEl = el("div", "reply-better-whatsnew");
   const newTxt = el("span", "reply-better-whatsnew-txt");
-  const newRules = document.createElement("button");
-  newRules.type = "button"; newRules.className = "reply-better-whatsnew-link"; newRules.textContent = "Writing rules";
   newTxt.append(
     Object.assign(el("b"), { textContent: "New: " }),
-    document.createTextNode("pick a language in “Write in” to translate as you write. The eye icon turns Reply Better AI off on a site. Ban words you never use in "),
-    newRules,
-    document.createTextNode("."),
+    document.createTextNode("“Fix mistakes” corrects spelling and grammar and leaves your wording alone. Click a fix to undo it, or ask why it was made."),
   );
   const newClose = document.createElement("button");
   newClose.type = "button"; newClose.className = "reply-better-whatsnew-close";
@@ -241,7 +239,15 @@ export function openPanel({ anchorButton, field, mode, draft, settings, language
   // Status / warning line under the result ("never use" fix pass and leftovers).
   const noteEl = el("div", "reply-better-note");
   noteEl.setAttribute("role", "status");
-  body.append(errorEl, seg, preview, diffBox, noteEl);
+  // Fix mistakes: count + "Why?" above the text, reasons below it.
+  const fixBar = el("div", "reply-better-fixbar");
+  const fixCount = el("span", "reply-better-fixcount");
+  const whyBtn = document.createElement("button");
+  whyBtn.type = "button"; whyBtn.className = "reply-better-why"; whyBtn.textContent = "Why?";
+  whyBtn.title = "Explain each fix";
+  fixBar.append(fixCount, whyBtn);
+  const reasonsEl = el("ul", "reply-better-reasons");
+  body.append(errorEl, seg, fixBar, preview, diffBox, reasonsEl, noteEl);
 
   // Footer: regenerate + version + insert
   const foot = el("div", "reply-better-panel-foot");
@@ -403,7 +409,7 @@ export function openPanel({ anchorButton, field, mode, draft, settings, language
     if (!fromUser(e)) { langSelect.value = currentLanguage; return; }
     currentLanguage = isLanguage(langSelect.value) ? langSelect.value : AUTO_LANGUAGE;
     onLanguageChange?.(currentLanguage);
-    if (hasResult && lastGen) {
+    if (hasResult && lastGen && lastGen.style !== FIX_STYLE) {
       // Same as a model switch: abort what's streaming and redo it in the new language.
       if (busy && activePort) { try { activePort.disconnect(); } catch {} activePort = null; busy = false; }
       run(lastGen, false);
@@ -424,11 +430,6 @@ export function openPanel({ anchorButton, field, mode, draft, settings, language
     newEl.remove();
     onWhatsNewDismiss?.();
     position();
-  });
-  newRules.addEventListener("click", e => {
-    e.stopPropagation();
-    if (!fromUser(e)) return;
-    browser.runtime.sendMessage({ action: "openOptions", tab: "card-rules" }).catch(() => {});
   });
 
   function setNote(text, warn = false) {
@@ -575,6 +576,88 @@ export function openPanel({ anchorButton, field, mode, draft, settings, language
     }
   }
 
+  // ── Fix mistakes: undo single fixes, explain them ────────────────────
+  let fixParts = [];
+  let undone = new Set();
+  function resetFixes() {
+    fixParts = []; undone = new Set();
+    reasonsEl.replaceChildren();
+    whyBtn.disabled = false; whyBtn.textContent = "Why?"; whyBtn.style.display = "";
+    panel.classList.remove("reply-better-has-fixes");
+  }
+  function showFixes(full) {
+    fixParts = groupFixes(inputText, full);
+    if (!fixParts.some(p => p.type === "fix")) { setNote("No mistakes found."); return; }
+    panel.classList.add("reply-better-has-fixes");
+    diffBox.replaceChildren();
+    for (const p of fixParts) {
+      if (p.type === "eq") { diffBox.appendChild(document.createTextNode(p.text)); continue; }
+      const fix = el("span", "reply-better-fix");
+      fix.dataset.fix = p.id;
+      fix.setAttribute("role", "button"); fix.tabIndex = 0;
+      const del = el("span", "reply-better-del"); del.textContent = p.before;
+      const ins = el("span", "reply-better-ins"); ins.textContent = p.after;
+      if (p.before) fix.appendChild(del);
+      if (p.after) fix.appendChild(ins);
+      if (!p.before.trim()) fix.classList.add("reply-better-fix-added");
+      diffBox.appendChild(fix);
+    }
+    reflectFixes();
+    setResultMode("diff");
+  }
+  function reflectFixes() {
+    const total = fixParts.filter(p => p.type === "fix").length;
+    for (const fix of diffBox.querySelectorAll(".reply-better-fix")) {
+      const off = undone.has(Number(fix.dataset.fix));
+      fix.classList.toggle("reply-better-fix-off", off);
+      fix.setAttribute("aria-pressed", String(!off));
+      fix.title = off ? "Click to apply this fix" : "Click to undo this fix";
+    }
+    const kept = total - undone.size;
+    fixCount.textContent = undone.size ? `${kept} of ${total} fixes kept` : `${total} ${total === 1 ? "fix" : "fixes"} · click one to undo it`;
+    result = applyFixes(fixParts, undone);
+    preview.textContent = result;
+  }
+  function toggleFix(e) {
+    const fix = e.target.closest?.(".reply-better-fix");
+    if (!fix || busy || !fromUser(e)) return;
+    if (e.type === "keydown") { if (e.key !== "Enter" && e.key !== " ") return; e.preventDefault(); }
+    const id = Number(fix.dataset.fix);
+    undone.has(id) ? undone.delete(id) : undone.add(id);
+    reflectFixes();
+  }
+  diffBox.addEventListener("click", toggleFix);
+  diffBox.addEventListener("keydown", toggleFix);
+  whyBtn.addEventListener("click", async e => {
+    e.stopPropagation();
+    if (!fromUser(e) || busy) return;
+    const myToken = runToken;
+    const fixes = fixesToExplain(fixParts);
+    whyBtn.disabled = true; whyBtn.textContent = "Explaining…";
+    setNote("");
+    let res;
+    try { res = await browser.runtime.sendMessage({ action: "explainFixes", fixes }); }
+    catch (err) { res = { error: err?.message }; }
+    if (myToken !== runToken) return; // a newer run replaced these fixes
+    if (!res?.reasons) {
+      whyBtn.disabled = false; whyBtn.textContent = "Why?";
+      setNote(res?.error || "Couldn’t explain the fixes. Try again.", true);
+      position();
+      return;
+    }
+    whyBtn.style.display = "none";
+    fixes.forEach((f, i) => {
+      if (!res.reasons[i]) return;
+      const li = el("li", "reply-better-reason");
+      const what = el("b"); what.textContent = !f.before ? `+ ${f.after}` : !f.after ? `− ${f.before}` : f.after;
+      li.append(what, document.createTextNode(` ${res.reasons[i]}`));
+      reasonsEl.appendChild(li);
+    });
+    const total = fixParts.filter(p => p.type === "fix").length;
+    if (total > MAX_EXPLAINED_FIXES) setNote(`Explained the first ${MAX_EXPLAINED_FIXES} fixes.`);
+    position();
+  });
+
   // ── Generate (stream) ───────────────────────────────────────────────
   async function run(payload, isRegen) {
     if (busy) return;
@@ -594,7 +677,9 @@ export function openPanel({ anchorButton, field, mode, draft, settings, language
     position();
     if (!isRegen) variations.length = 0;
     setNote("");
-    const sent = { ...payload, language: currentLanguage === AUTO_LANGUAGE ? undefined : currentLanguage };
+    resetFixes();
+    const isFix = payload.style === FIX_STYLE && mode === "improve";
+    const sent = { ...payload, language: isFix || currentLanguage === AUTO_LANGUAGE ? undefined : currentLanguage };
     try {
       const { full, avoided } = await streamThroughWorker(sent, delta => {
         if (myToken !== runToken) return;
@@ -613,7 +698,9 @@ export function openPanel({ anchorButton, field, mode, draft, settings, language
       preview.textContent = full;
       setNote(avoided.length ? `Still contains: ${avoided.map(p => `“${p}”`).join(", ")}. Try Regenerate.` : "", true);
       variations.push(full); variIndex = variations.length - 1;
-      if (mode === "improve") renderDiff(inputText, full);
+      if (isFix) showFixes(full);
+      else if (mode === "improve") renderDiff(inputText, full);
+      if (isFix && currentLanguage !== AUTO_LANGUAGE) setNote("Fix mistakes keeps the language you wrote in.");
       vari.textContent = variations.length > 1 ? `${variIndex + 1} / ${variations.length}` : "";
       insert.disabled = false;
     } catch (err) {
@@ -656,7 +743,7 @@ export function openPanel({ anchorButton, field, mode, draft, settings, language
   errFix.addEventListener("click", e => { e.stopPropagation(); openModels(); });
 
   regen.addEventListener("click", e => { if (fromUser(e) && !busy && lastGen) run(lastGen, true); });
-  insert.addEventListener("click", e => { if (fromUser(e) && result) { onInsert?.(result); closePanel(); } });
+  insert.addEventListener("click", e => { if (fromUser(e) && result) { onInsert?.(result, lastGen?.style); closePanel(); } });
 
   // ── Position / events ───────────────────────────────────────────────
   function position() {
