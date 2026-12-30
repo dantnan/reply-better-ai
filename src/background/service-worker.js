@@ -8,6 +8,7 @@ import { validateSelectedModel, getModels } from "../lib/models-cache.js";
 import { orderedEngines, describeActiveEngine } from "../engines/index.js";
 import { isLanguage, languageFromInstruction, languageFromDetection } from "../lib/languages.js";
 import { effectivePhrases, enforceAvoided } from "../lib/avoid-phrases.js";
+import { FIX_STYLE, keepEdges, buildExplainInput, buildExplainPrompt, parseExplanations, explainLanguage, MAX_EXPLAINED_FIXES } from "../lib/fixes.js";
 import { whatsNewDismissed } from "../lib/whats-new.js";
 import { defaultModelMigration } from "../lib/model-default.js";
 
@@ -86,7 +87,8 @@ browser.runtime.onConnect.addListener(port => {
       const language = pickLanguage(msg.language)
         || (isReply ? languageFromInstruction(msg.instruction) || undefined : undefined)
         || (isReply && hasInstruction && msg.hasConversation !== false ? await detectConversationLanguage(text) : undefined);
-      const avoid = await loadAvoidList();
+      const isFix = msg.mode !== "reply" && msg.style === FIX_STYLE;
+      const avoid = isFix ? [] : await loadAvoidList(); // proofreading never rewords
       const systemPrompt = msg.mode === "reply"
         ? buildReplyPrompt({ tone: msg.tone, instruction: msg.instruction, summarize: !!msg.summarize, language, avoid, hasConversation: msg.hasConversation !== false })
         : resolveSystemPrompt(msg.style || msg.messageType || DEFAULT_STYLE, savedPrompts || [], { language, avoid });
@@ -101,7 +103,7 @@ browser.runtime.onConnect.addListener(port => {
             // fenced. Improve mode sends the user's own draft, untouched.
             text: msg.mode === "reply" ? wrapConversation(text) : text,
             systemPrompt,
-            outputLanguage: language,
+            outputLanguage: isFix ? undefined : language,
             signal: controller.signal,
             onChunk: delta => { emitted = true; post({ delta }); },
             onModel: used => post({ model: used }),
@@ -116,7 +118,7 @@ browser.runtime.onConnect.addListener(port => {
           // A reply must never carry a link the conversation did not have: that
           // is how a hidden instruction turns the user's own message into a
           // phishing message. The panel renders and inserts this `full`.
-          let out = checked.text;
+          let out = isFix ? keepEdges(text, checked.text) : checked.text;
           if (msg.mode === "reply") {
             // Only the user's own instruction can authorise a link. The
             // conversation cannot: an attacker writes that.
@@ -297,6 +299,16 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch(err => sendResponse({ error: err?.message || "Could not open settings" }));
     return true;
   }
+  // "Why?" in Fix mistakes: one short reason per correction, on request only.
+  if (message.action === "explainFixes") {
+    handleExplainFixes(message)
+      .then(sendResponse)
+      .catch(err => {
+        console.error("[explainFixes] handler error:", err);
+        sendResponse({ error: err?.userMessage || err?.message || "Unknown error", code: err?.name });
+      });
+    return true;
+  }
   // "Learn my voice": read the user's samples and hand back a style instruction
   // they can edit and save as a custom prompt.
   if (message.action === "analyzeVoice") {
@@ -322,17 +334,18 @@ async function handleImproveText(message) {
   const settings = await storage.get(["messageType", "savedPrompts"]);
   const messageType = message.messageType || settings.messageType || DEFAULT_STYLE;
   const language = pickLanguage(message.language);
-  const avoid = await loadAvoidList();
+  const isFix = messageType === FIX_STYLE;
+  const avoid = isFix ? [] : await loadAvoidList();
   const systemPrompt = resolveSystemPrompt(messageType, settings.savedPrompts || [], { language, avoid });
   try {
     const engines = await orderedEngines();
     let lastErr = null;
     for (const engine of engines) {
       try {
-        const full = await engine.streamImprove({ text, systemPrompt, outputLanguage: language });
+        const full = await engine.streamImprove({ text, systemPrompt, outputLanguage: isFix ? undefined : language });
         const checked = await enforceAvoided({ engine, text: full, phrases: avoid });
         countSuccessfulRun();
-        return { improvedText: checked.text, avoided: checked.remaining };
+        return { improvedText: isFix ? keepEdges(text, checked.text) : checked.text, avoided: checked.remaining };
       }
       catch (err) {
         lastErr = err;
@@ -348,6 +361,26 @@ async function handleImproveText(message) {
       model: err.model,
     };
   }
+}
+
+async function handleExplainFixes(message) {
+  const text = buildExplainInput(message.fixes);
+  if (!text) return { error: "Nothing to explain." };
+  const count = Math.min(message.fixes.length, MAX_EXPLAINED_FIXES);
+  const language = explainLanguage(browser.i18n?.getUILanguage?.());
+  let lastErr = null;
+  for (const engine of await orderedEngines()) {
+    try {
+      const out = await engine.streamImprove({ text, systemPrompt: buildExplainPrompt(language), outputLanguage: language });
+      const reasons = parseExplanations(out, count);
+      if (reasons.some(Boolean)) return { reasons };
+      lastErr = new Error("The model gave no usable explanation. Try again.");
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[explainFixes] engine "${engine.id}" failed:`, err?.name, err?.message);
+    }
+  }
+  return { error: lastErr?.userMessage || lastErr?.message || "No engine available", code: lastErr?.name };
 }
 
 async function handleAnalyzeVoice(message) {

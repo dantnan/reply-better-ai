@@ -3,7 +3,7 @@
 // Shown on up to MAX_SHOWS panel opens, or until dismissed. Fresh installs skip
 // it (everything is new to them); see onInstalled in the service worker.
 // Bump WHATS_NEW_ID (and the text in panel.js) to announce a later release.
-export const WHATS_NEW_ID = "1.8";
+export const WHATS_NEW_ID = "1.9";
 export const WHATS_NEW_MAX_SHOWS = 3;
 
 export function shouldShowWhatsNew(state) {

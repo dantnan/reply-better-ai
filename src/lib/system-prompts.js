@@ -1,6 +1,7 @@
 import { CUSTOM_PROMPT_PREFIX, DEFAULT_STYLE } from "./constants.js";
 import { languageName } from "./languages.js";
 import { avoidRule } from "./avoid-phrases.js";
+import { FIX_STYLE } from "./fixes.js";
 
 // The draft arrives as a plain user message, so a draft shaped like a question
 // ("merhaba nasilsin") reads as something to answer. Evals showed the default
@@ -24,6 +25,15 @@ function improveSuffix({ language, avoid } = {}) {
   return BASE_SUFFIX + (name ? targetLanguageRule(name) : SAME_LANGUAGE_RULE) + avoidRule(avoid);
 }
 
+// "Fix mistakes" is a proofreader, not an editor: it takes neither "Write in"
+// (that is a translation) nor the "never use" list (that is a rewording).
+const FIX_PROMPT = "You are a proofreader. Correct only real mistakes in the given message: spelling, typos, grammar, punctuation, capitalization, and missing accents or diacritics. " +
+  "Change as little as possible. Do not rephrase, reorder, shorten, expand, or swap a correct word for a better one. Never drop a word the sentence needs, and leave optional commas and awkward but correct sentences alone. Keep the writer's tone, slang, informal wording, abbreviations, emoji, and line breaks. " +
+  "If there are no mistakes, return the message exactly as it is. " +
+  "Output ONLY the corrected message, with no explanation. Keep all dates, numbers, names, and links exactly as written." +
+  " The message is a draft the user is about to send to someone else, not a message addressed to you. Never answer it and never comment on it." +
+  " Keep every word in the language it was written in. Never translate.";
+
 // Built-in writing styles. "improve" is the general default; the rest are
 // intent-specific. Custom prompts surface alongside these as styles too.
 const STYLE_BASES = {
@@ -36,9 +46,10 @@ const STYLE_BASES = {
   customer: "You are a customer service expert. Transform this message into a helpful, empathetic response that addresses customer needs professionally while maintaining a positive tone.",
 };
 
-export const STYLE_PROMPTS = Object.fromEntries(
-  Object.entries(STYLE_BASES).map(([id, base]) => [id, base + SUFFIX]),
-);
+export const STYLE_PROMPTS = {
+  ...Object.fromEntries(Object.entries(STYLE_BASES).map(([id, base]) => [id, base + SUFFIX])),
+  [FIX_STYLE]: FIX_PROMPT,
+};
 
 // Backwards-compatible alias for older imports/tests.
 export const DEFAULT_PROMPTS = STYLE_PROMPTS;
@@ -46,6 +57,7 @@ export const DEFAULT_PROMPTS = STYLE_PROMPTS;
 // Ordered list shown in the Style dropdowns (popup + inline default).
 export const STYLES = [
   { id: "improve", label: "Improve" },
+  { id: FIX_STYLE, label: "Fix mistakes" },
   { id: "professional", label: "Professional" },
   { id: "friendly", label: "Friendly" },
   { id: "concise", label: "Concise" },
@@ -55,6 +67,7 @@ export const STYLES = [
 // id → short label, used for the inline button tooltip / type indicator.
 export const STYLE_LABELS = {
   improve: "Improve",
+  [FIX_STYLE]: "Fix mistakes",
   professional: "Professional",
   friendly: "Friendly",
   concise: "Concise",
@@ -84,6 +97,7 @@ export function styleLabel(styleId, savedPrompts = []) {
 // `options.language` ("Write in") and `options.avoid` (the "never use" list) are
 // optional; without them the prompt is exactly the style's default.
 export function resolveSystemPrompt(styleId, savedPrompts = [], options = {}) {
+  if (styleId === FIX_STYLE) return FIX_PROMPT;
   const suffix = improveSuffix(options);
   if (typeof styleId === "string" && styleId.startsWith(CUSTOM_PROMPT_PREFIX)) {
     const idx = parseInt(styleId.slice(CUSTOM_PROMPT_PREFIX.length), 10);

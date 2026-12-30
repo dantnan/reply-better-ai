@@ -1,3 +1,4 @@
+import { FIX_STYLE } from "../lib/fixes.js";
 import browser from "../lib/browser.js";
 import { storage } from "../lib/storage.js";
 import { isTextInput, isImproveTarget, readText, writeText } from "./text-target.js";
@@ -145,10 +146,10 @@ function openPanelFor(field, mode) {
     showWhatsNew: shouldShowWhatsNew(settings.whatsNew),
     onWhatsNewShown: () => saveWhatsNew(whatsNewAfterShown(settings.whatsNew)),
     onWhatsNewDismiss: () => saveWhatsNew(whatsNewDismissed()),
-    onInsert: result => {
+    onInsert: (result, style) => {
       writeText(field, result);
       field.focus();
-      showToast(mode === "improve" ? "Your message was polished." : "Reply inserted.", {
+      showToast(style === FIX_STYLE ? "Your message was updated." : mode === "improve" ? "Your message was polished." : "Reply inserted.", {
         type: "success",
         duration: 6000,
         action: { label: "Undo", fn: () => { writeText(field, previous); field.focus(); } },
